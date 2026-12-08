@@ -19,7 +19,15 @@ use crate::visit::{EdgeRef, IntoEdges, NodeCount, NodeIndexable};
 /// * A `Vec` mapping each node index to its rank.
 ///
 /// # Panics
-/// The damping factor should be a measure (like `f32` or `f64`) between 0 and 1 (0 and 1 included). Otherwise, it panics.
+/// * The damping factor should be a measure (like `f32` or `f64`) between 0 and 1 (0 and 1 included). Otherwise, it panics.
+/// * The node indices must be **compact**: `node_bound() == node_count()`. This
+///   implementation indexes nodes densely as `0..node_count()`, which is only
+///   valid when no node has been removed (i.e. the live indices form the
+///   contiguous range `0..node_count()`). A graph with a removed node in the
+///   middle (e.g. a `StableGraph` whose node 1 was removed) has `node_bound() >
+///   node_count()` and is rejected with a panic. Supporting such graphs would
+///   require changing the public trait bounds, so it is deferred to the next
+///   release; see the note in issue #960.
 ///
 /// # Complexity
 /// * Time complexity: **O(n(|V| + |E|))**.
@@ -75,6 +83,18 @@ where
         D::zero() <= damping_factor && damping_factor <= D::one(),
         "Damping factor should be between 0 et 1."
     );
+    // The recurrence below indexes nodes densely as 0..node_count(), which is
+    // only valid for graphs with compact indices (no removed nodes). A removed
+    // node leaves a hole, so node_bound() > node_count(); reject it up front
+    // rather than index out of bounds later.
+    assert_eq!(
+        graph.node_bound(),
+        node_count,
+        "page_rank: noncompact node indices ({} live of {} slots) \u{2014} a graph with a \
+         removed node is not supported on this release; see the `# Panics` docs",
+        node_count,
+        graph.node_bound()
+    );
     let nb = D::from_usize(node_count);
 
     // Incoming adjacency lists, built in one pass over the edges.
@@ -125,6 +145,10 @@ where
 /// Computes the same ranks as [`page_rank`] but parallelises the main loop
 /// over the nodes using rayon. The recurrence is identical, so the two
 /// functions agree to within the chosen tolerance.
+///
+/// # Panics
+/// As in [`page_rank`]: the damping factor must be a measure in `[0, 1]` and
+/// the node indices must be compact (`node_bound() == node_count()`).
 #[cfg(feature = "rayon")]
 pub fn parallel_page_rank<G, D>(
     graph: G,
@@ -148,6 +172,15 @@ where
     if let Some(_tol) = tol {
         tolerance = _tol;
     }
+    // Same compact-index requirement as `page_rank` (see its `# Panics`).
+    assert_eq!(
+        graph.node_bound(),
+        node_count,
+        "parallel_page_rank: noncompact node indices ({} live of {} slots) \u{2014} a graph with \
+         a removed node is not supported on this release; see the `# Panics` docs",
+        node_count,
+        graph.node_bound()
+    );
     let nb = D::from_usize(node_count);
 
     // Incoming adjacency lists, built in one pass over the edges.

@@ -88,3 +88,68 @@ fn test_par_page_rank() {
             || computed.is_nan()
             || expected.is_nan()));
 }
+mod noncompact {
+    // Regression tests for the compact-index requirement (issue #1083).
+    //
+    // `page_rank` and `parallel_page_rank` index nodes densely as
+    // `0..node_count()`, which is only valid when no node has been removed
+    // (i.e. `node_bound() == node_count()`). A `StableGraph` with a removed
+    // node in the middle has `node_bound() > node_count()`; on this release
+    // the functions reject it up front with a clear, documented panic
+    // instead of silently returning the wrong length (issue #970) or
+    // indexing out of bounds (the previous behavior).
+    //
+    // These tests pin the *current* behavior: a noncompact graph must
+    // panic with the documented message. When a future release relaxes the
+    // bounds to support removed nodes (the fix called out in issue #960),
+    // these `#[should_panic]` tests must be updated to assert correct ranks
+    // instead — see the note in the `# Panics` docs.
+    use petgraph::{algo::page_rank, stable_graph::StableDiGraph};
+
+    /// Builds the graph from anlonely's review on PR #1058: three nodes
+    /// added, the middle one removed, one edge from the first to the last.
+    /// Live indices are 0 and 2; the removed slot 1 makes the indices
+    /// noncompact (`node_bound() == 3` but `node_count() == 2`).
+    fn noncompact_graph() -> StableDiGraph<(), ()> {
+        let mut g: StableDiGraph<(), ()> = StableDiGraph::new();
+        let a = g.add_node(());
+        let _b = g.add_node(());
+        let c = g.add_node(());
+        g.add_edge(a, c, ());
+        g.remove_node(_b);
+        g
+    }
+
+    #[test]
+    #[should_panic = "noncompact node indices"]
+    fn page_rank_rejects_noncompact_indices() {
+        let g = noncompact_graph();
+        page_rank(&g, 0.85_f64, 10);
+    }
+
+    #[test]
+    #[should_panic = "noncompact node indices"]
+    #[cfg(feature = "rayon")]
+    fn parallel_page_rank_rejects_noncompact_indices() {
+        use petgraph::algo::page_rank::parallel_page_rank;
+        let g = noncompact_graph();
+        parallel_page_rank(&g, 0.85_f64, 10, None);
+    }
+
+    /// Sanity check: a compact graph (no removed nodes) must *not* hit the
+    /// new guard — this is the common case and must keep working.
+    #[test]
+    fn page_rank_accepts_compact_indices() {
+        let mut g: StableDiGraph<(), ()> = StableDiGraph::new();
+        for _ in 0..3 {
+            g.add_node(());
+        }
+        g.add_edge(0.into(), 1.into(), ());
+        g.add_edge(1.into(), 2.into(), ());
+        // 3 live, 3 bound => compact, no panic, returns 3 ranks summing to 1.
+        let ranks = page_rank(&g, 0.85_f64, 10);
+        assert_eq!(ranks.len(), 3);
+        let sum: f64 = ranks.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-6);
+    }
+}

@@ -88,6 +88,7 @@ fn test_par_page_rank() {
             || computed.is_nan()
             || expected.is_nan()));
 }
+#[cfg(feature = "stable_graph")]
 mod noncompact {
     // Regression tests for the compact-index requirement (issue #1083).
     //
